@@ -1,7 +1,10 @@
-# Entry point: provision the VMs, then configure them.
+# Entry point: provision the VMs, configure them, install Kubernetes.
 # (Run playbooks/00-proxmox-template.yml once beforehand.)
 - name: Provision VMs
   ansible.builtin.import_playbook: playbooks/01-provision-vms.yml
 
 - name: Configure VMs
   ansible.builtin.import_playbook: playbooks/02-base-config.yml
+
+- name: Install Kubernetes
+  ansible.builtin.import_playbook: playbooks/03-kubernetes.yml

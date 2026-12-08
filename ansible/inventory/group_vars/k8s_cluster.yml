@@ -1,0 +1,8 @@
+# Kubernetes settings shared by all cluster nodes.
+
+# Minor version: the apt repo is per minor version, so this pins 1.37.x
+kubernetes_version: "1.37"
+
+# CNI (pod network) plugin. Flannel's manifest expects this exact pod CIDR.
+flannel_version: v0.28.11
+pod_network_cidr: 10.244.0.0/16

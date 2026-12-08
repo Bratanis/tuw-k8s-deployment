@@ -1,0 +1,164 @@
+# Step 3: install Kubernetes with kubeadm.
+#   Play 1 (all nodes):     container runtime + kubeadm/kubelet/kubectl
+#   Play 2 (control plane): kubeadm init + pod network (Flannel)
+#   Play 3 (workers):       kubeadm join
+#   Play 4 (control plane): wait until every node is Ready
+
+- name: Install container runtime and Kubernetes packages
+  hosts: k8s_cluster
+  become: true
+
+  tasks:
+    - name: Install containerd and helper packages
+      ansible.builtin.apt:
+        name:
+          - containerd          # container runtime (from Debian)
+          - python3-debian      # needed by the deb822_repository module
+        update_cache: true
+        cache_valid_time: 3600
+
+    # containerd ships without a config file. Generate the default one and
+    # patch two settings:
+    #  - SystemdCgroup: use the systemd cgroup driver, which kubelet expects
+    #  - bin_dir: Debian's build looks for CNI (network) plugins in
+    #    /usr/lib/cni, but Kubernetes and Flannel install them in /opt/cni/bin.
+    #    Without this, pods that need networking hang in ContainerCreating.
+    - name: Render containerd's default config
+      ansible.builtin.command: containerd config default
+      register: containerd_default
+      changed_when: false
+
+    - name: Write containerd config (systemd cgroups, CNI plugin path)
+      ansible.builtin.copy:
+        content: |
+          {{ containerd_default.stdout
+             | regex_replace('SystemdCgroup = false', 'SystemdCgroup = true')
+             | regex_replace('bin_dir = "/usr/lib/cni"', 'bin_dir = "/opt/cni/bin"') }}
+        dest: /etc/containerd/config.toml
+        mode: "0644"
+      notify: Restart containerd   # only fires if the file actually changed
+
+    - name: Add the Kubernetes apt repository
+      ansible.builtin.deb822_repository:
+        name: kubernetes
+        types: deb
+        uris: "https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_version }}/deb/"
+        suites: /
+        signed_by: "https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_version }}/deb/Release.key"
+
+    - name: Install kubelet, kubeadm and kubectl
+      ansible.builtin.apt:
+        name: [kubelet, kubeadm, kubectl]
+        update_cache: true
+
+    # A routine `apt upgrade` must not move the cluster to a new version
+    # behind kubeadm's back. Upgrades are done deliberately with kubeadm.
+    - name: Hold Kubernetes packages at their current version
+      ansible.builtin.dpkg_selections:
+        name: "{{ item }}"
+        selection: hold
+      loop: [kubelet, kubeadm, kubectl]
+
+    - name: Enable kubelet (it crash-loops until kubeadm configures it; that's normal)
+      ansible.builtin.service:
+        name: kubelet
+        enabled: true
+
+  handlers:
+    - name: Restart containerd
+      ansible.builtin.service:
+        name: containerd
+        state: restarted
+
+
+- name: Initialise the control plane
+  hosts: k8s_control
+  become: true
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf   # for every kubectl call below
+
+  tasks:
+    # `creates:` makes a command idempotent: skip it if this file exists.
+    # admin.conf is written by a successful `kubeadm init`.
+    - name: Run kubeadm init
+      ansible.builtin.command:
+        cmd: >
+          kubeadm init
+          --apiserver-advertise-address={{ ansible_host }}
+          --apiserver-cert-extra-sans=127.0.0.1
+          --pod-network-cidr={{ pod_network_cidr }}
+          --node-name={{ inventory_hostname }}
+        creates: /etc/kubernetes/admin.conf
+
+    - name: Create ~/.kube for the debian user
+      ansible.builtin.file:
+        path: "/home/{{ ansible_user }}/.kube"
+        state: directory
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0700"
+
+    - name: Give the debian user a kubeconfig
+      ansible.builtin.copy:
+        src: /etc/kubernetes/admin.conf
+        remote_src: true          # copy on the VM, not from your Mac
+        dest: "/home/{{ ansible_user }}/.kube/config"
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0600"
+
+    - name: Install the Flannel pod network
+      ansible.builtin.command: >
+        kubectl apply -f
+        https://github.com/flannel-io/flannel/releases/download/{{ flannel_version }}/kube-flannel.yml
+      register: flannel
+      # kubectl apply prints "unchanged" for objects that already match
+      changed_when: "'created' in flannel.stdout or 'configured' in flannel.stdout"
+
+
+- name: Join the worker nodes
+  hosts: k8s_workers
+  become: true
+
+  tasks:
+    - name: Check whether this node already joined
+      ansible.builtin.stat:
+        path: /etc/kubernetes/kubelet.conf
+      register: kubelet_conf
+
+    # Join tokens expire after 24 h, so ask the control plane for a fresh
+    # join command instead of saving one from `kubeadm init`.
+    - name: Get a join command from the control plane
+      ansible.builtin.command: kubeadm token create --print-join-command
+      register: join_command
+      delegate_to: "{{ groups['k8s_control'] | first }}"
+      when: not kubelet_conf.stat.exists
+
+    - name: Run kubeadm join
+      ansible.builtin.command:
+        cmd: "{{ join_command.stdout }} --node-name={{ inventory_hostname }}"
+        creates: /etc/kubernetes/kubelet.conf
+      when: not kubelet_conf.stat.exists
+
+
+- name: Verify the cluster
+  hosts: k8s_control
+  become: true
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+
+  tasks:
+    - name: Wait until every node reports Ready
+      ansible.builtin.command: kubectl get nodes --no-headers
+      register: nodes
+      changed_when: false
+      # Retry the task until the condition holds: up to 30 x 10 s
+      until: >-
+        nodes.stdout_lines | select('search', '\sReady\s') | list | length
+        == groups['k8s_cluster'] | length
+      retries: 30
+      delay: 10
+
+    - name: Show the nodes
+      ansible.builtin.debug:
+        var: nodes.stdout_lines
