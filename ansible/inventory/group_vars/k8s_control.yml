@@ -1,0 +1,4 @@
+# kubeadm requires at least 2 CPUs and ~2 GB RAM on the control plane
+vm_cores: 2
+vm_memory: 3000   # MiB
+vm_disk_size: 20G

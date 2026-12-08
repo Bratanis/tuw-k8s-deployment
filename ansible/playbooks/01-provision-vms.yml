@@ -1,0 +1,107 @@
+# Step 1: create the 4 VMs by cloning the template through the Proxmox API.
+#
+# Trick: the play targets the *VM hosts* from the inventory (they don't exist
+# yet!) but every task runs on your laptop via `delegate_to: localhost`.
+# That way each task sees that VM's own variables (vmid, ansible_host,
+# vm_cores...) and Ansible loops over the 4 VMs for us.
+- name: Provision Kubernetes VMs on Proxmox
+  hosts: k8s_cluster
+  gather_facts: false    # the VMs aren't reachable yet, so no fact gathering
+
+  # Set the API connection once for every module in the community.proxmox
+  # collection instead of repeating it in each task.
+  module_defaults:
+    group/community.proxmox.proxmox:
+      api_host: "{{ proxmox_api_host }}"
+      api_user: "{{ proxmox_api_user }}"
+      api_token_id: "{{ proxmox_api_token_id }}"
+      api_token_secret: "{{ proxmox_api_token_secret }}"
+      validate_certs: "{{ proxmox_validate_certs }}"
+
+  pre_tasks:
+    - name: Fail early if the API token secret is missing
+      ansible.builtin.assert:
+        that: proxmox_api_token_secret | length > 0
+        fail_msg: "Set PROXMOX_TOKEN_SECRET in your shell first."
+      run_once: true
+      delegate_to: localhost
+
+  tasks:
+    # The clone task treats "a VM with this ID exists" as "already done".
+    # Make sure that VM is really ours before reconfiguring it.
+    - name: Look up any existing VM with this ID
+      community.proxmox.proxmox_vm_info:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ vmid }}"
+        type: qemu
+        config: current   # also return its settings, used further down
+      register: existing_vm
+      delegate_to: localhost
+
+    - name: Refuse to touch a VM that belongs to something else
+      ansible.builtin.assert:
+        that: >-
+          existing_vm.proxmox_vms | length == 0 or
+          existing_vm.proxmox_vms[0].name == inventory_hostname
+        fail_msg: >-
+          VM ID {{ vmid }} is already used by
+          '{{ existing_vm.proxmox_vms[0].name | default('?') }}'.
+          Pick a free vmid for {{ inventory_hostname }} in inventory/hosts.yml.
+      delegate_to: localhost
+
+    - name: Clone the template
+      community.proxmox.proxmox_kvm:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ template_vmid }}"   # source
+        clone: "{{ template_name }}"
+        newid: "{{ vmid }}"           # target
+        name: "{{ inventory_hostname }}"
+        full: true                    # independent copy, not a linked clone
+        storage: "{{ proxmox_storage }}"
+        timeout: 300
+      delegate_to: localhost
+      throttle: 1   # Proxmox locks the template during a clone -> one at a time
+
+    - name: Configure CPU, RAM and cloud-init (user, SSH key, static IP)
+      community.proxmox.proxmox_kvm:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ vmid }}"
+        name: "{{ inventory_hostname }}"
+        update: true
+        cores: "{{ vm_cores }}"
+        memory: "{{ vm_memory }}"
+        onboot: true
+        tags: [k8s, "{{ group_names | difference(['k8s_cluster']) | first }}"]
+        ciuser: "{{ ansible_user }}"
+        sshkeys: "{{ lookup('ansible.builtin.file', ssh_public_key_file) }}"
+        ipconfig:
+          ipconfig0: "ip={{ ansible_host }}/{{ vm_netmask }},gw={{ vm_gateway }}"
+        nameservers: "{{ vm_nameservers }}"
+      delegate_to: localhost
+      # With update: true the module always reports "changed", even when
+      # nothing differs. So only run it when there is something to do:
+      # the VM is new, was never configured, or its CPU/RAM no longer
+      # match group_vars. (Cloud-init settings are only read on first boot
+      # anyway, so changing them later wouldn't reconfigure a running VM.)
+      vars:
+        current_config: "{{ (existing_vm.proxmox_vms | first | default({})).config | default({}) }}"
+      when: >-
+        existing_vm.proxmox_vms | length == 0 or
+        'ciuser' not in current_config or
+        (current_config.cores | int) != (vm_cores | int) or
+        (current_config.memory | int) != (vm_memory | int)
+
+    - name: Grow the boot disk (cloud image is only ~3 GB)
+      community.proxmox.proxmox_disk:
+        vmid: "{{ vmid }}"
+        disk: scsi0
+        size: "{{ vm_disk_size }}"   # absolute size -> safe to re-run
+        state: resized
+      delegate_to: localhost
+
+    - name: Start the VM
+      community.proxmox.proxmox_kvm:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ vmid }}"
+        state: started
+      delegate_to: localhost

@@ -1,0 +1,65 @@
+# Step 2: now the VMs are real -> SSH into them and prepare them for Kubernetes.
+- name: Base configuration for Kubernetes nodes
+  hosts: k8s_cluster
+  become: true           # run tasks with sudo
+  gather_facts: false    # gather manually *after* SSH is up
+
+  tasks:
+    - name: Wait until cloud-init has finished and SSH is reachable
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+    - name: Gather facts
+      ansible.builtin.setup:
+
+    - name: Set the hostname
+      ansible.builtin.hostname:
+        name: "{{ inventory_hostname }}"
+
+    - name: Let every node resolve every other node by name
+      ansible.builtin.template:
+        src: hosts.j2
+        dest: /etc/hosts
+        mode: "0644"
+
+    - name: Install base packages
+      ansible.builtin.apt:
+        name:
+          - qemu-guest-agent   # lets Proxmox show the IP and shut down cleanly
+          - ca-certificates
+          - curl
+          - gpg
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Start the QEMU guest agent
+      ansible.builtin.service:
+        name: qemu-guest-agent
+        state: started
+
+    # --- Kubernetes prerequisites ------------------------------------------
+    - name: Disable swap now (kubelet refuses to run with swap by default)
+      ansible.builtin.command: swapoff -a
+      when: ansible_facts.swaptotal_mb > 0
+
+    - name: Disable swap permanently
+      ansible.builtin.replace:
+        path: /etc/fstab
+        regexp: '^([^#].*\sswap\s.*)$'
+        replace: '# \1'
+
+    - name: Load kernel modules needed by container networking
+      community.general.modprobe:
+        name: "{{ item }}"
+        persistent: present
+      loop: [overlay, br_netfilter]
+
+    - name: Enable IP forwarding and bridged traffic filtering
+      ansible.posix.sysctl:
+        name: "{{ item }}"
+        value: "1"
+        sysctl_file: /etc/sysctl.d/99-kubernetes.conf
+      loop:
+        - net.ipv4.ip_forward
+        - net.bridge.bridge-nf-call-iptables
+        - net.bridge.bridge-nf-call-ip6tables

@@ -1,0 +1,63 @@
+# Step 0 (run once): build a Debian 13 cloud-init template on the Proxmox host.
+# Talks to Proxmox over SSH and runs the `qm` CLI there.
+- name: Create Debian cloud-init template on Proxmox
+  hosts: proxmox
+  gather_facts: false
+
+  vars:
+    image_path: "/root/{{ template_image_url | basename }}"
+
+  tasks:
+    - name: Download the Debian generic cloud image
+      ansible.builtin.get_url:
+        url: "{{ template_image_url }}"
+        dest: "{{ image_path }}"
+        mode: "0644"
+
+    # `command` is not idempotent on its own, so we first *ask* whether the
+    # template exists and only build it when it doesn't.
+    - name: Check whether the template VM already exists
+      ansible.builtin.command: qm config {{ template_vmid }}
+      register: template_status
+      changed_when: false   # a read-only check never "changes" anything
+      failed_when: false    # non-zero rc just means "doesn't exist yet"
+
+    # If an earlier run stopped halfway (e.g. after `qm create` but before
+    # `qm template`), VM 9000 exists but isn't a template. Skipping the build
+    # would leave it broken, so stop and say what to do instead.
+    - name: Make sure an existing VM with this ID is a finished template
+      ansible.builtin.assert:
+        that: >-
+          template_status.rc != 0 or
+          'template: 1' in template_status.stdout
+        fail_msg: >-
+          VM {{ template_vmid }} exists but is not a finished template
+          (an earlier run stopped halfway, or the ID is taken).
+          Inspect it with `qm config {{ template_vmid }}`; if it is a leftover,
+          remove it with `qm destroy {{ template_vmid }} --purge` and re-run.
+
+    - name: Build the template
+      when: template_status.rc != 0
+      block:
+        - name: Create an empty VM
+          ansible.builtin.command: >
+            qm create {{ template_vmid }}
+            --name {{ template_name }}
+            --ostype l26 --cpu host --cores 2 --memory 2048
+            --net0 virtio,bridge={{ proxmox_bridge }}
+            --scsihw virtio-scsi-single
+            --serial0 socket --vga serial0
+            --agent enabled=1
+
+        - name: Import the cloud image as the boot disk
+          ansible.builtin.command: >
+            qm set {{ template_vmid }}
+            --scsi0 {{ proxmox_storage }}:0,import-from={{ image_path }},discard=on
+            --boot order=scsi0
+
+        - name: Attach a cloud-init drive
+          ansible.builtin.command: >
+            qm set {{ template_vmid }} --ide2 {{ proxmox_storage }}:cloudinit
+
+        - name: Convert the VM into a template
+          ansible.builtin.command: qm template {{ template_vmid }}
