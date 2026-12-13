@@ -1,8 +1,10 @@
 # Step 3: install Kubernetes with kubeadm.
 #   Play 1 (all nodes):     container runtime + kubeadm/kubelet/kubectl
-#   Play 2 (control plane): kubeadm init + pod network (Flannel)
+#   Play 2 (control plane): kubeadm init, kubeconfig for the Mac
 #   Play 3 (workers):       kubeadm join
-#   Play 4 (control plane): wait until every node is Ready
+#   Play 4 (control plane): wait until every node is registered
+# The pod network (Flannel) and everything else in the cluster is installed
+# with Helm by k8s/deploy.sh. Nodes stay NotReady until then.
 
 - name: Install container runtime and Kubernetes packages
   hosts: k8s_cluster
@@ -107,14 +109,13 @@
         group: "{{ ansible_user }}"
         mode: "0600"
 
-    - name: Install the Flannel pod network
-      ansible.builtin.command: >
-        kubectl apply -f
-        https://github.com/flannel-io/flannel/releases/download/{{ flannel_version }}/kube-flannel.yml
-      register: flannel
-      # kubectl apply prints "unchanged" for objects that already match
-      changed_when: "'created' in flannel.stdout or 'configured' in flannel.stdout"
-
+    # kubectl/helm on the Mac (k8s/deploy.sh) use this file. The API server
+    # address is 192.168.100.201, reachable via the route through Proxmox.
+    - name: Fetch the admin kubeconfig to the Mac
+      ansible.builtin.fetch:
+        src: /etc/kubernetes/admin.conf
+        dest: "{{ playbook_dir }}/../../k8s/kubeconfig.yaml"
+        flat: true
 
 - name: Join the worker nodes
   hosts: k8s_workers
@@ -148,14 +149,13 @@
     KUBECONFIG: /etc/kubernetes/admin.conf
 
   tasks:
-    - name: Wait until every node reports Ready
+    - name: Wait until every node is registered
       ansible.builtin.command: kubectl get nodes --no-headers
       register: nodes
       changed_when: false
-      # Retry the task until the condition holds: up to 30 x 10 s
-      until: >-
-        nodes.stdout_lines | select('search', '\sReady\s') | list | length
-        == groups['k8s_cluster'] | length
+      # Retry the task until the condition holds: up to 30 x 10 s.
+      # (Ready only after k8s/deploy.sh installed Flannel.)
+      until: nodes.stdout_lines | length == groups['k8s_cluster'] | length
       retries: 30
       delay: 10
 
