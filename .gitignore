@@ -1,0 +1,2 @@
+# Cluster admin credentials, fetched by ansible/playbooks/03-kubernetes.yml
+k8s/kubeconfig.yaml

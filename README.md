@@ -26,7 +26,8 @@ ansible/
 ├── playbooks/01-provision-vms.yml    # clone + configure + start the VMs (Proxmox API)
 ├── playbooks/02-base-config.yml      # SSH into the VMs: hostname, packages, k8s prereqs
 ├── playbooks/03-kubernetes.yml       # containerd, kubeadm init/join, kubeconfig for the Mac
-└── site.yml                          # runs 01, 02, 03
+├── playbooks/04-healthcheck.yml      # read-only cluster health check (re-run any time)
+└── site.yml                          # runs 01, 02, 03, 04
 ```
 
 ### Setup
@@ -50,7 +51,14 @@ cd ansible
 ansible-playbook playbooks/00-proxmox-template.yml   # once
 ansible-playbook site.yml
 ansible k8s_cluster -m ping                          # verify
+ansible-playbook playbooks/04-healthcheck.yml        # health check, any time
 ```
+
+The health check uses `kubernetes.core.k8s_info` on the control plane to check
+that every node is registered and Ready, no pod is Pending/Failed and every
+Deployment has all replicas ready.
+Until `k8s/deploy.sh` installs Flannel only the "registered" check runs (nodes
+are NotReady by design).
 
 Use the cluster from the control-plane VM:
 

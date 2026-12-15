@@ -2,9 +2,9 @@
 
 # TODO:
 - [x] explain helm and k8s set up
-- [ ] monitoring
+- [x] monitoring
 - [ ] commit everything
-- [ ] clean up document and add screenshots
+- [ ] clean up document and add screenshots (in hedgedoc)
 - [ ] upload and post in forum
 
 (Almost) All of the resources used for this exercise can be found here: https://github.com/Bratanis/tuw-k8s-deployment.git
@@ -448,7 +448,75 @@ If we decide to split land and air or add a third deployment later, helm helps u
 
 ## Monitoring
 
-- Not done yet: Grafana / monitoring (task #2).
+Basic health check as an Ansible playbook: `ansible/playbooks/04-healthcheck.yml`.
+It runs at the end of `site.yml` and can be re-run on its own at any time
+(`cd ansible && ansible-playbook playbooks/04-healthcheck.yml`). It only reads, so it
+never changes the cluster. The single exception: on its first run it installs
+`python3-kubernetes` on the control plane.
+
+**How it works**
+- Runs on `k8s-cp-1` with its `admin.conf`, not on the Mac. That way it also works
+  right after `site.yml`, before the Mac has the route to `192.168.100.0/24`.
+- Uses the `kubernetes.core.k8s_info` module (based on the [oneuptime guide](https://oneuptime.com/blog/post/2026-02-21-ansible-get-kubernetes-resource-info/view)).
+  It asks the API server for objects (Nodes, Pods, Deployments) and returns them as data.
+  We filter that data with Jinja2 (`selectattr`, `map`, `flatten`) instead of parsing `kubectl` text output.
+- Every check is a `k8s_info` call with `until` / `retries` / `delay`. It keeps asking
+  (up to ~3–5 min) until the condition holds and fails the task if it never does. So a
+  cluster that is still starting up isn't reported as broken.
+- Before `k8s/deploy.sh` has installed Flannel, nodes are NotReady by design. The playbook
+  looks for the `kube-flannel` DaemonSet first and runs only the "registered" check if it's missing.
+
+**What it proves** (when every task is green)
+1. **Every node in the inventory is registered.** This also proves the API server and etcd
+   answer, since the query goes through them.
+2. **Every node is Ready.** The node's `Ready` condition is `True`, so kubelet, containerd and
+   the pod network work on all 4 VMs. A stopped kubelet would show up here, which is why there's no separate service check.
+3. **No pod is Pending or Failed.** A server-side `field_selectors` query
+   (`status.phase!=Running`, `status.phase!=Succeeded`) returns nothing. This catches unschedulable
+   pods, image pull errors and crashed Jobs.
+4. **Every Deployment has all replicas ready** (`status.unavailableReplicas` is unset). This catches
+   crash-looping pods, which still count as phase `Running`. Because the wildcam pods have
+   readiness probes on `/<prefix>/health`, this means landair and sea answer HTTP inside the cluster.
+
+Verified on the running cluster: all checks green, with 4/4 nodes Ready and 5/5 Deployments
+fully ready (coredns, metallb-controller, traefik, landair, sea):
+```
+PLAY [Check cluster health] ********************************************************************************************************************************************
+
+TASK [Install the Python kubernetes library (needed by k8s_info)] ******************************************************************************************************
+ok: [k8s-cp-1]
+
+TASK [Every node is registered] ****************************************************************************************************************************************
+ok: [k8s-cp-1]
+
+TASK [Check whether the pod network (Flannel) is installed] ************************************************************************************************************
+ok: [k8s-cp-1]
+
+TASK [Every node is Ready] *********************************************************************************************************************************************
+ok: [k8s-cp-1]
+
+TASK [No pod is Pending or Failed] *************************************************************************************************************************************
+ok: [k8s-cp-1]
+
+TASK [Every Deployment has all replicas ready] *************************************************************************************************************************
+ok: [k8s-cp-1]
+
+PLAY RECAP *************************************************************************************************************************************************************
+k8s-cp-1                   : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+```
+
+**Limitations**
+- It only checks when someone runs it. It isn't continuous monitoring and sends no alerts.
+  It could run from `cron`, but the proper way is Prometheus + Alertmanager (e.g.
+  `kube-prometheus-stack`) with Grafana dashboards. We didn't set that up.
+- It only checks the *state Kubernetes reports*. It doesn't test the apps from outside
+  (MetalLB IP → Traefik → Ingress). Step 10's `curl .../health` does that by hand.
+- DaemonSets and StatefulSets (Flannel, MetalLB speaker, Postgres) aren't checked directly.
+  A broken Flannel pod usually shows up as a NotReady node, and a broken Postgres as apps
+  failing their readiness probe.
+- No resource checks: disk, memory and CPU pressure and the size of the Postgres hostPath volume aren't checked.
+- On failure it only says *which check* failed. The raw `k8s_info` output shows the details, but
+  you still need `kubectl describe` / `kubectl logs` to find the cause.
 
 
 ---
@@ -468,8 +536,10 @@ reaches the VMs through Proxmox (`ProxyJump`).
 - `03-kubernetes.yml`: containerd (systemd cgroups + CNI `bin_dir` fix), Kubernetes apt
   repo with held `kubeadm/kubelet/kubectl` v1.37, `kubeadm init` (pod CIDR
   `10.244.0.0/16`, extra API cert SAN), `kubeadm join` for the workers, fetches
-  `admin.conf` to `k8s/kubeconfig.yaml`, waits until all nodes are registered.
-- `site.yml` runs 01 → 02 → 03. Re-runs make no changes (idempotent).
+  `admin.conf` to `k8s/kubeconfig.yaml`.
+- `04-healthcheck.yml`: read-only health check with `kubernetes.core.k8s_info` (see
+  [Monitoring](#monitoring)).
+- `site.yml` runs 01 → 02 → 03 → 04. Re-runs make no changes (idempotent).
 
 **Helm (`k8s/`)**: everything inside the cluster.
 - Upstream charts with pinned versions and values in `k8s/platform/`: Flannel v0.28.11
@@ -507,3 +577,4 @@ reaches the VMs through Proxmox (`ProxyJump`).
 - [Official Helm documentation](https://helm.sh/docs/intro/quickstart)
 - [Official K8s documentation](https://kubernetes.io/docs/setup/)
 - [Youtube helm guide](https://www.youtube.com/watch?v=IQxjkwRKtAc&t=198s)
+- [Healthchecks w ansible](https://oneuptime.com/blog/post/2026-02-21-ansible-get-kubernetes-resource-info/view)
