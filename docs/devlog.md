@@ -1,12 +1,5 @@
 # Devlog: TU Wien PIaaS Task 3 (Kubernetes on Proxmox)
 
-# TODO:
-- [x] explain helm and k8s set up
-- [x] monitoring
-- [ ] commit everything
-- [ ] clean up document and add screenshots (in hedgedoc)
-- [ ] upload and post in forum
-
 (Almost) All of the resources used for this exercise can be found here: https://github.com/Bratanis/tuw-k8s-deployment.git
 
 ## Part A: preparation (set up on our macs)
