@@ -1,0 +1,26 @@
+# Traefik (Ingress controller). Chart: https://traefik.github.io/charts
+
+# Run on the control plane.
+nodeSelector:
+  node-role.kubernetes.io/control-plane: ""
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+
+# type: LoadBalancer (chart default) -> MetalLB; pin the address.
+service:
+  annotations:
+    metallb.io/loadBalancerIPs: 192.168.100.240
+
+# IngressClass "traefik", used by Ingresses that don't name a class.
+ingressClass:
+  enabled: true
+  isDefaultClass: true
+
+# Dashboard on the internal entrypoint (not exposed):
+#   kubectl port-forward -n traefik deploy/traefik 8080:8080
+#   -> http://localhost:8080/dashboard/
+ingressRoute:
+  dashboard:
+    enabled: true

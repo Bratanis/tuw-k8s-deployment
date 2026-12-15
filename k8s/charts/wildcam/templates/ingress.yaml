@@ -1,0 +1,21 @@
+{{- if .Values.ingress.enabled }}
+# The prefix is NOT stripped: Gunicorn removes it via SCRIPT_NAME.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "wildcam.fullname" . }}
+  labels:
+    {{- include "wildcam.labels" . | nindent 4 }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  rules:
+    - http:
+        paths:
+          - path: {{ include "wildcam.pathPrefix" . }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "wildcam.fullname" . }}
+                port:
+                  name: http
+{{- end }}

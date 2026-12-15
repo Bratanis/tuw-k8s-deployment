@@ -1,0 +1,5 @@
+apiVersion: v2
+name: metallb-pool
+description: MetalLB IPAddressPool + L2Advertisement (install after the metallb chart)
+type: application
+version: 0.1.0

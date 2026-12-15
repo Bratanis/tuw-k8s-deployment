@@ -1,0 +1,15 @@
+# Headless Service: DNS name "<release>" resolves to the Postgres pod's IP.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "wildcam-db.fullname" . }}
+  labels:
+    {{- include "wildcam-db.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "wildcam-db.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

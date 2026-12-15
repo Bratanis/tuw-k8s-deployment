@@ -1,0 +1,6 @@
+apiVersion: v2
+name: wildcam
+description: Wildcam Logger (Flask app); installed once per variant (landair, sea)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"   # image tag; k8s/build-image.sh builds exactly this tag

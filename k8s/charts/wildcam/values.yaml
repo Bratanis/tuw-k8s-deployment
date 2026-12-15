@@ -1,0 +1,36 @@
+image:
+  repository: ghcr.io/bratanis/wildcam-logger
+  tag: ""            # defaults to .Chart.AppVersion
+  pullPolicy: IfNotPresent
+
+# Only needed if the GHCR package is private (k8s/deploy.sh fills these from
+# GHCR_USER / GHCR_TOKEN). Creates a pull Secret for this release.
+imageCredentials:
+  registry: ghcr.io
+  username: ""
+  password: ""
+
+replicaCount: 3
+
+title: Wildcam Logger
+# URL prefix, e.g. /sea. Used for Gunicorn's SCRIPT_NAME, the probes and the
+# Ingress path.
+pathPrefix: ""
+
+database:
+  host: postgres     # Service of the wildcam-db release
+  port: 5432
+  name: ""           # e.g. wildcam_sea
+  # Secret with POSTGRES_USER and POSTGRES_PASSWORD (created by wildcam-db)
+  existingSecret: postgres
+
+ingress:
+  enabled: true
+  className: traefik
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 256Mi

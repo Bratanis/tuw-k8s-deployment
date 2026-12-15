@@ -1,0 +1,2 @@
+{{ .Values.title }} -> http://<traefik EXTERNAL-IP>{{ include "wildcam.pathPrefix" . }}/
+  kubectl get svc -n traefik traefik

@@ -1,0 +1,4 @@
+title: Wildcam Logger – Sea
+pathPrefix: /sea
+database:
+  name: wildcam_sea

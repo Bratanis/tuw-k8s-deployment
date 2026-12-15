@@ -1,0 +1,4 @@
+# Flannel (pod network). Chart: https://flannel-io.github.io/flannel/
+# Must match pod_network_cidr in ansible/inventory/group_vars/k8s_cluster.yml
+# (kubeadm hands out the per-node /24s from it, Flannel only reads them).
+podCidr: 10.244.0.0/16

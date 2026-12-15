@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "wildcam.fullname" . }}
+  labels:
+    {{- include "wildcam.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "wildcam.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

@@ -1,0 +1,21 @@
+# MetalLB (load balancer). Chart: https://metallb.github.io/metallb
+# The address pool itself lives in charts/metallb-pool (its CRDs only exist
+# after this chart is installed).
+
+# Controller (hands out IPs) runs on the control plane.
+controller:
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+
+# Speaker (answers ARP) runs on every node; the chart already tolerates the
+# control-plane taint. kubeadm labels the CP with
+# node.kubernetes.io/exclude-from-external-load-balancers, so in practice
+# one of the workers announces the IP.
+
+# L2 mode only: no BGP, so skip the frr-k8s subchart (saves RAM on the nodes).
+frrk8s:
+  enabled: false

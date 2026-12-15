@@ -1,0 +1,4 @@
+title: Wildcam Logger – Land & Air
+pathPrefix: /landair
+database:
+  name: wildcam_landair

@@ -1,0 +1,17 @@
+# Which IPs MetalLB may hand out ...
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  addresses:
+    {{- toYaml .Values.addresses | nindent 4 }}
+---
+# ... and announce them on the LAN via ARP (L2 mode).
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  ipAddressPools:
+    - {{ .Release.Name }}

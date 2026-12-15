@@ -1,0 +1,12 @@
+# Scripts in /docker-entrypoint-initdb.d run once, on an empty data directory.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "wildcam-db.fullname" . }}-init
+  labels:
+    {{- include "wildcam-db.labels" . | nindent 4 }}
+data:
+  01-databases.sql: |
+    {{- range .Values.databases }}
+    CREATE DATABASE {{ . }};
+    {{- end }}

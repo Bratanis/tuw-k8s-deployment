@@ -1,0 +1,81 @@
+{{- $prefix := include "wildcam.pathPrefix" . }}
+{{- $db := .Values.database }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "wildcam.fullname" . }}
+  labels:
+    {{- include "wildcam.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "wildcam.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "wildcam.selectorLabels" . | nindent 8 }}
+      annotations:
+        # ConfigMap changes don't restart pods by themselves; a changed
+        # checksum changes the pod template and triggers a rolling update.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      {{- if .Values.imageCredentials.password }}
+      imagePullSecrets:
+        - name: {{ include "wildcam.fullname" . }}-pull
+      {{- end }}
+      # Spread the replicas over the workers.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "wildcam.selectorLabels" . | nindent 14 }}
+      # The app runs db.create_all() at startup and crashes if Postgres is
+      # not reachable yet.
+      initContainers:
+        - name: wait-for-db
+          image: docker.io/library/busybox:1.37
+          command:
+            - sh
+            - -c
+            - until nc -z -w 2 {{ $db.host }} {{ $db.port }}; do echo "waiting for {{ $db.host }}:{{ $db.port }}"; sleep 2; done
+      containers:
+        - name: wildcam
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 5000
+          envFrom:
+            - configMapRef:
+                name: {{ include "wildcam.fullname" . }}
+          env:
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $db.existingSecret }}
+                  key: POSTGRES_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $db.existingSecret }}
+                  key: POSTGRES_PASSWORD
+            # $(VAR) is expanded by Kubernetes from the variables above
+            - name: DATABASE_URL
+              value: "postgresql+psycopg2://$(DB_USER):$(DB_PASSWORD)@{{ $db.host }}:{{ $db.port }}/{{ required "database.name is required" $db.name }}"
+          # With SCRIPT_NAME set, /health is only served under the prefix.
+          readinessProbe:
+            httpGet:
+              path: {{ $prefix }}/health
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: {{ $prefix }}/health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}

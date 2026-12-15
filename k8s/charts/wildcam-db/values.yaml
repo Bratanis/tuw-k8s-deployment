@@ -1,0 +1,29 @@
+image:
+  repository: docker.io/library/postgres
+  tag: ""            # defaults to .Chart.AppVersion
+
+auth:
+  username: wildcam
+  # Empty: a random password is generated on first install and reused on
+  # every upgrade (read back from the Secret). Postgres only reads it when the
+  # data directory is first initialised, so don't change it afterwards.
+  password: ""
+
+# Created on first start (when the data directory is empty).
+databases:
+  - wildcam_landair
+  - wildcam_sea
+
+# Data lives in a directory on one node (no storage provisioner needed).
+# The Postgres pod always runs on that node.
+storage:
+  node: k8s-worker-1
+  hostPath: /var/lib/wildcam-postgres
+  size: 2Gi
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 512Mi
