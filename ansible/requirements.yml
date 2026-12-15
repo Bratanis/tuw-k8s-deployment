@@ -3,3 +3,4 @@ collections:
   - name: community.proxmox   # proxmox_kvm, proxmox_disk modules
   - name: ansible.posix       # sysctl module
   - name: community.general   # modprobe module
+  - name: kubernetes.core     # k8s_info module (04-healthcheck.yml)

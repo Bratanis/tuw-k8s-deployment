@@ -1,0 +1,77 @@
+# Step 4: health check. Read-only, safe to re-run at any time:
+#   ansible-playbook playbooks/04-healthcheck.yml
+# Checks: every node registered and Ready, no pod Pending/Failed,
+# every Deployment fully ready.
+# (A stopped kubelet/containerd shows up as a NotReady node.)
+#
+# Uses kubernetes.core.k8s_info on the control plane, so it works straight
+# after site.yml, before the Mac has a route to 192.168.100.0/24.
+# Until k8s/deploy.sh installs Flannel, nodes are NotReady by design, so only
+# the "registered" check runs then.
+
+- name: Check cluster health
+  hosts: k8s_control
+  become: true
+  gather_facts: false
+
+  module_defaults:
+    kubernetes.core.k8s_info:
+      kubeconfig: /etc/kubernetes/admin.conf
+
+  tasks:
+    - name: Install the Python kubernetes library (needed by k8s_info)
+      ansible.builtin.apt:
+        name: python3-kubernetes
+        state: present
+
+    # k8s_info returns `.resources`, always a list (empty if nothing matches).
+    - name: Every node is registered
+      kubernetes.core.k8s_info:
+        kind: Node
+      register: nodes
+      until: nodes.resources | length == groups['k8s_cluster'] | length
+      retries: 30
+      delay: 10
+
+    - name: Check whether the pod network (Flannel) is installed
+      kubernetes.core.k8s_info:
+        kind: DaemonSet
+        namespace: kube-flannel
+      register: flannel
+
+    # Each node has exactly one condition of type Ready; count the "True" ones.
+    - name: Every node is Ready
+      kubernetes.core.k8s_info:
+        kind: Node
+      register: nodes
+      until: >-
+        nodes.resources | map(attribute='status.conditions') | flatten
+        | selectattr('type', 'equalto', 'Ready') | selectattr('status', 'equalto', 'True')
+        | list | length == groups['k8s_cluster'] | length
+      retries: 18
+      delay: 10
+      when: flannel.resources | length > 0
+
+    # Field selectors filter on the server; multiple ones are ANDed.
+    - name: No pod is Pending or Failed
+      kubernetes.core.k8s_info:
+        kind: Pod
+        field_selectors:
+          - status.phase!=Running
+          - status.phase!=Succeeded
+      register: problem_pods
+      until: problem_pods.resources | length == 0
+      retries: 18
+      delay: 10
+      when: flannel.resources | length > 0
+
+    # A crash-looping pod stays in phase Running, so check the Deployments too:
+    # unavailableReplicas is only set while some replicas aren't ready.
+    - name: Every Deployment has all replicas ready
+      kubernetes.core.k8s_info:
+        kind: Deployment
+      register: deployments
+      until: deployments.resources | selectattr('status.unavailableReplicas', 'defined') | list | length == 0
+      retries: 18
+      delay: 10
+      when: flannel.resources | length > 0

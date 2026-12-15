@@ -8,3 +8,6 @@
 
 - name: Install Kubernetes
   ansible.builtin.import_playbook: playbooks/03-kubernetes.yml
+
+- name: Check cluster health
+  ansible.builtin.import_playbook: playbooks/04-healthcheck.yml

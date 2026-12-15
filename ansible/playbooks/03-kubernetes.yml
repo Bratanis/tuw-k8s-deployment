@@ -2,7 +2,7 @@
 #   Play 1 (all nodes):     container runtime + kubeadm/kubelet/kubectl
 #   Play 2 (control plane): kubeadm init, kubeconfig for the Mac
 #   Play 3 (workers):       kubeadm join
-#   Play 4 (control plane): wait until every node is registered
+# Checking the result is done by 04-healthcheck.yml.
 # The pod network (Flannel) and everything else in the cluster is installed
 # with Helm by k8s/deploy.sh. Nodes stay NotReady until then.
 
@@ -140,25 +140,3 @@
         cmd: "{{ join_command.stdout }} --node-name={{ inventory_hostname }}"
         creates: /etc/kubernetes/kubelet.conf
       when: not kubelet_conf.stat.exists
-
-
-- name: Verify the cluster
-  hosts: k8s_control
-  become: true
-  environment:
-    KUBECONFIG: /etc/kubernetes/admin.conf
-
-  tasks:
-    - name: Wait until every node is registered
-      ansible.builtin.command: kubectl get nodes --no-headers
-      register: nodes
-      changed_when: false
-      # Retry the task until the condition holds: up to 30 x 10 s.
-      # (Ready only after k8s/deploy.sh installed Flannel.)
-      until: nodes.stdout_lines | length == groups['k8s_cluster'] | length
-      retries: 30
-      delay: 10
-
-    - name: Show the nodes
-      ansible.builtin.debug:
-        var: nodes.stdout_lines
