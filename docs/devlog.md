@@ -525,6 +525,42 @@ k8s-cp-1                   : ok=6    changed=0    unreachable=0    failed=0    s
 
 ---
 
+## Second control-plane node (`k8s-cp-2`)
+
+A second control plane is a second VM that runs its own copy of the API server, scheduler,
+controller-manager and etcd as static pods, joined with `kubeadm join --control-plane`.
+This is for practice, not for high availability (see the limitations below).
+
+**What had to change**
+- **Inventory:** `k8s-cp-2` added to `k8s_control` with VM ID/IP **204 / 192.168.100.204**.
+  202 and 203 are taken by unrelated VMs on the Proxmox host. `01`/`02` and the package play
+  of `03` then handle the new VM automatically.
+- **`kubeadm init` only on the first CP:** that play now targets `k8s_control[0]`. On all of
+  `k8s_control` it would have created a second, separate cluster on `cp-2`.
+- **`controlPlaneEndpoint`:** `kubeadm join --control-plane` refuses to run without it, and our
+  cluster was initialised without it. Fresh builds now pass
+  `--control-plane-endpoint=192.168.100.201:6443` to `kubeadm init`. For the existing
+  cluster a task adds `controlPlaneEndpoint: 192.168.100.201:6443` to the `kubeadm-config`
+  ConfigMap once. It is cp-1's own IP, which its API server certificate already covers, so no
+  certificates had to be regenerated.
+- **New play "Join additional control-plane nodes"** (`k8s_control[1:]`). On cp-1 it runs
+  `kubeadm init phase upload-certs --upload-certs` (shares the CA, etcd and service-account keys
+  encrypted for 2 h and prints the decryption key) and `kubeadm token create --print-join-command`.
+  Then on cp-2 it runs `kubeadm join … --control-plane --certificate-key <key>`. It is skipped
+  once `/etc/kubernetes/kubelet.conf` exists.
+- **Health check:** `04-healthcheck.yml` now runs only on `k8s_control[0]`. It expects as many
+  Ready nodes as the inventory lists, so 5 now.
+
+**Limitations**
+- No VIP or load balancer in front of the API servers. All kubelets, `k8s/kubeconfig.yaml` and the
+  endpoint itself point at cp-1, so the cluster still goes down with cp-1.
+- 2 etcd members need both to be up for quorum. Losing *either* CP stops the cluster, which is
+  worse than 1 member. Real HA needs 3 CPs plus a VIP (e.g. kube-vip) as `controlPlaneEndpoint`.
+- Traefik and the MetalLB controller select `node-role.kubernetes.io/control-plane`, so they
+  may now be scheduled on either CP.
+
+---
+
 ## Summary of the automation
 
 **Ansible (`ansible/`)**: builds the cluster from nothing. Runs from the Mac and

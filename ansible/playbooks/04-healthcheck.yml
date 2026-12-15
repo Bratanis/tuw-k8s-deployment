@@ -10,7 +10,7 @@
 # the "registered" check runs then.
 
 - name: Check cluster health
-  hosts: k8s_control
+  hosts: k8s_control[0]
   become: true
   gather_facts: false
 
