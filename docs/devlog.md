@@ -222,11 +222,9 @@ ghcr.io/bratanis/wildcam-logger:0.1.0   17a36eb6df0c        252MB         60.9MB
 $ kubectl get deploy -n wildcam  → both Deployments run ghcr.io/bratanis/wildcam-logger:0.1.0
 ```
 
-========================================================
+The pushed package on GitHub (private, tag `0.1.0`):
 
-===PLACEHOLDER: add screenshot of package from docker===
-
-========================================================
+![wildcam-logger 0.1.0 package on GHCR](gh-package.png)
 
 ### Step 9: Create a GHCR read token and deploy everything
 
@@ -310,13 +308,26 @@ $ curl -s -o /dev/null -w '%{http_code}' http://192.168.100.240/sea/       → 2
 $ curl -s http://192.168.100.240/sea/health
 {"host":"sea-6d984864c-gqhtq","status":"ok"}
 ```
-Browser - (one test entry saved per app, which shows writes reach Postgres):
-- `.local/Screenshot 2026-12-13 at 21.41.07.png`: "Wildcam Logger – Land & Air", 1 entry
-  (`testtier` / `testenv`), served by `landair-7696cbd8bb-w5674`
-- `.local/Screenshot 2026-12-13 at 21.41.10.png`: "Wildcam Logger – Sea", 1 entry
-  (`testmeertier` / `testenvmeer`), served by `sea-6d984864c-gqhtq`
+Browser: one test entry was saved per app, which shows that writes reach Postgres. Each
+page prints the pod that served it ("Ausgeliefert von"). For each app the page was loaded twice, and the two
+requests were answered by **different pods**. So the Service really load-balances over the 3
+replicas instead of sending everything to one pod.
 
-The pod names in the screenshots match the running pods listed above.
+**Land & Air:** `landair-7696cbd8bb-w5674` and `landair-7696cbd8bb-xqktr`
+
+![landair served by pod w5674](landair-node-wp6.png)
+![landair served by pod xqktr](landair-node-xqk.png)
+
+**Sea:** `sea-6d984864c-gqhtq` (on k8s-worker-2) and `sea-6d984864c-p6mv4` (on k8s-worker-3)
+
+![sea served by pod gqhtq](sea-node-gqh.png)
+![sea served by pod p6mv4](sea-node-p6m.png)
+
+Both pods of an app show the same entry (`testtier` / `testenv` for landair,
+`testmeertier` / `testenvmeer` for sea), so the state lives in the shared Postgres database
+and not in the pod. The pod names match the running pods listed in Step 9. Note that both
+landair pods happen to run on `k8s-worker-3`, so for landair the screenshots show
+two different pods rather than two different nodes. For sea they are two different nodes.
 
 ### Arch overview:
 ``` mermaid
